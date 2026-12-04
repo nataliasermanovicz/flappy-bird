@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAudio } from '../context/AudioContext';
+import { useAuth } from '../context/AuthContext';
+import { saveScore as persistScore } from '../services/scoreService';
 
 // Sprites do jogo
 import bgDayImgSrc from '../assets/sprites/background-day.png';
@@ -36,7 +38,7 @@ import number9Src from '../assets/sprites/numbers/9.png';
 import bronzeMedal from '../assets/sprites/medals/bronze-medal.png';
 import silverMedal from '../assets/sprites/medals/silver-medal.png';
 import goldMedal from '../assets/sprites/medals/gold-medal.png';
-import hundredPointsMedal from '../assets/sprites/medals/100-points-medal.png';
+import whiteMedal from '../assets/sprites/medals/100-points-medal.png';
 
 // Lista dos sprites dos números
 const numberSprites = [
@@ -101,6 +103,7 @@ export default function Game() {
 
   const navigate = useNavigate();
   const { isMuted } = useAudio();
+  const { user, profile, keepPendingScore } = useAuth();
 
   const [isFadingIn, setIsFadingIn] = useState(true);
   const [isPaused, setIsPaused] = useState(false);
@@ -110,31 +113,21 @@ export default function Game() {
   const [showGameOverUI, setShowGameOverUI] = useState(false);
 
   const [finalScore, setFinalScore] = useState(0);
+  const [finalRank, setFinalRank] = useState(null);
 
-  // Recuperar configurações selecionadas no Home.jsx
-  const selectedTheme = localStorage.getItem('flappyTheme') || 'dia';
-
-  const selectedDifficulty =
-    localStorage.getItem('flappyDifficulty') || 'medio';
+  // Preferências sincronizadas com o perfil do usuário no Supabase.
+  const selectedTheme = profile?.theme || 'dia';
+  const selectedDifficulty = profile?.difficulty || 'medio';
 
   const currentDifficulty =
     difficultySettings[selectedDifficulty] || difficultySettings.medio;
 
-  // Selecionar medalha de acordo com a pontuação
+  // Selecionar a medalha conforme a posição desta partida no ranking global.
   const getMedal = () => {
-    if (finalScore >= 100) {
-      return hundredPointsMedal;
-    }
-
-    if (finalScore >= 50) {
-      return goldMedal;
-    }
-
-    if (finalScore >= 20) {
-      return silverMedal;
-    }
-
-    return bronzeMedal;
+    if (finalRank === 1) return goldMedal;
+    if (finalRank === 2) return silverMedal;
+    if (finalRank === 3) return bronzeMedal;
+    return whiteMedal;
   };
 
   // Transição de entrada
@@ -159,6 +152,7 @@ export default function Game() {
     let gameOverTriggered = false;
     let groundHitTriggered = false;
     let scoreSaved = false;
+    let scoreSavePromise = null;
 
     // Carregamento do background conforme o tema
     const bgImg = new Image();
@@ -235,34 +229,49 @@ export default function Game() {
 
     const score = { current: 0 };
 
-    // SALVAR PONTUAÇÃO NO RANKING
+    // Registra o recorde no Supabase ou mantém a pontuação pendente em memória
+    // até que o visitante conclua o login/cadastro.
     const saveScore = () => {
-      if (scoreSaved) return;
+      if (scoreSavePromise) return scoreSavePromise;
+      if (scoreSaved) return Promise.resolve(null);
 
       scoreSaved = true;
 
-      try {
-        const savedScores = JSON.parse(
-          localStorage.getItem('ranking') || '[]'
-        );
-
-        const newScore = {
-          id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-          name: 'Você',
-          score: score.current,
-          isNew: true
-        };
-
-        savedScores.push(newScore);
-
-        localStorage.setItem(
-          'ranking',
-          JSON.stringify(savedScores)
-        );
-
-      } catch (error) {
-        console.error('Erro ao salvar pontuação:', error);
+      if (!user) {
+        keepPendingScore(score.current);
+        scoreSavePromise = Promise.resolve(null);
+        return scoreSavePromise;
       }
+
+      scoreSavePromise = persistScore(score.current)
+        .then(({ position }) => {
+          setFinalRank(position);
+          return position;
+        })
+        .catch((error) => {
+          console.error('Erro ao salvar pontuação no Supabase:', error);
+          setFinalRank(null);
+          return null;
+        });
+
+      return scoreSavePromise;
+    };
+
+    // Só exibe o painel depois de salvar a partida e calcular a posição global,
+    // para que a medalha já corresponda ao lugar correto.
+    const showGameOverPanel = () => {
+      saveScore()
+        .catch((error) => {
+          console.error('Não foi possível calcular a posição no ranking:', error);
+          setFinalRank(null);
+        })
+        .finally(() => {
+          setShowPanel(true);
+
+          setTimeout(() => {
+            setShowGameOverUI(true);
+          }, 500);
+        });
     };
 
     const gameState = {
@@ -353,13 +362,7 @@ export default function Game() {
             if (!groundHitTriggered) {
               groundHitTriggered = true;
 
-              saveScore();
-
-              setShowPanel(true);
-
-              setTimeout(() => {
-                setShowGameOverUI(true);
-              }, 500);
+              showGameOverPanel();
             }
           }
 
@@ -382,13 +385,7 @@ export default function Game() {
             if (!groundHitTriggered) {
               groundHitTriggered = true;
 
-              saveScore();
-
-              setShowPanel(true);
-
-              setTimeout(() => {
-                setShowGameOverUI(true);
-              }, 500);
+              showGameOverPanel();
             }
           }
         }
@@ -678,8 +675,10 @@ export default function Game() {
 
       score.current = 0;
       scoreSaved = false;
+      scoreSavePromise = null;
 
       setFinalScore(0);
+      setFinalRank(null);
 
       bird.speed = 0;
       bird.y = 180;
@@ -779,7 +778,9 @@ export default function Game() {
 
       audioInstancesRef.current = [];
     };
-  }, [navigate, currentDifficulty, selectedTheme]);
+  // isMuted é atualizado pelo efeito abaixo para não reiniciar o núcleo do jogo.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigate, currentDifficulty, selectedTheme, user?.id, keepPendingScore]);
 
   // ATUALIZAÇÃO DO ÁUDIO
   // Alterar o volume não reinicia o núcleo do jogo
@@ -909,6 +910,16 @@ export default function Game() {
             />
           </button>
         </div>
+
+        {!user && showGameOverUI && (
+          <button
+            type="button"
+            onClick={() => navigate('/login')}
+            className="absolute bottom-[12%] left-1/2 -translate-x-1/2 z-40 rounded border-2 border-[#33251f] bg-[#fff0b8] px-3 py-2 text-[10px] sm:text-xs font-black font-mono text-[#593324] shadow-[0_3px_0_#a18a83] whitespace-nowrap"
+          >
+            ENTRAR PARA SALVAR PONTUAÇÃO
+          </button>
+        )}
 
       </div>
 

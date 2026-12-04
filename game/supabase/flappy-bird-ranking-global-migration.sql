@@ -1,0 +1,3 @@
+-- Compatibilidade: a preparação completa e atualizada do banco está em setup.sql.
+-- Execute setup.sql para migrar o histórico para recordes individuais e habilitar
+-- a consulta pública do ranking com proteção das gravações via RLS e RPC.

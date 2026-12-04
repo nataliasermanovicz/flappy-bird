@@ -1,14 +1,14 @@
-
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAudio } from '../context/AudioContext';
+import { useAuth } from '../context/AuthContext';
+import { getLeaderboard } from '../services/scoreService';
 
 // Sprites
 import bgDay from '../assets/sprites/background-day.png';
 import bgNight from '../assets/sprites/background-night.png';
 import baseImg from '../assets/sprites/base.png';
 import playBtnImg from '../assets/sprites/play-game.png';
-import newImg from '../assets/sprites/new.png';
 
 // Som
 import swooshSound from '../assets/sounds/swoosh.ogg';
@@ -16,63 +16,58 @@ import swooshSound from '../assets/sounds/swoosh.ogg';
 export default function Ranking() {
   const navigate = useNavigate();
   const { isMuted } = useAudio();
+  const { user, profile } = useAuth();
 
   const [isFading, setIsFading] = useState(false);
+  const [scores, setScores] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
-  // Recuperar tema selecionado na Home
-  const selectedTheme = localStorage.getItem('flappyTheme') || 'dia';
+  // Recuperar tema selecionado na Home a partir do perfil.
+  const selectedTheme = profile?.theme || 'dia';
 
   const backgroundImg = selectedTheme === 'noite'
     ? bgNight
     : bgDay;
 
-  // Recuperar e ordenar pontuações
-  const [scores] = useState(() => {
-    try {
-      const savedScores = JSON.parse(
-        localStorage.getItem('ranking') || '[]'
-      );
-
-      return [...savedScores].sort(
-        (a, b) => Number(b.score) - Number(a.score)
-      );
-
-    } catch (error) {
-      console.error('Erro ao carregar ranking:', error);
-      return [];
-    }
-  });
-
-  // Calcular recorde pessoal
-  const bestScore = scores.length > 0
-    ? Math.max(
-        ...scores.map(item => Number(item.score) || 0)
-      )
-    : 0;
-
-  // Marcar pontuações como visualizadas
+  // Consulta pública ao ranking persistido no Supabase.
   useEffect(() => {
-    try {
-      const savedScores = JSON.parse(
-        localStorage.getItem('ranking') || '[]'
-      );
+    let isMounted = true;
 
-      const updatedScores = savedScores.map(item => ({
-        ...item,
-        isNew: false
-      }));
-
-      localStorage.setItem(
-        'ranking',
-        JSON.stringify(updatedScores)
-      );
-
-    } catch (error) {
-      console.error('Erro ao atualizar ranking:', error);
+    async function loadScores() {
+      setIsLoading(true);
+      setLoadError('');
+      try {
+        const leaderboard = await getLeaderboard();
+        if (!isMounted) return;
+        setScores(leaderboard.map((item) => ({
+          id: item.user_id,
+          userId: item.user_id,
+          name: item.display_name || 'Jogador',
+          score: item.score
+        })));
+      } catch (error) {
+        console.error('Erro ao carregar ranking:', error);
+        if (isMounted) {
+          setLoadError('Não foi possível carregar o ranking. Verifique a conexão e as permissões do Supabase.');
+          setScores([]);
+        }
+      } finally {
+        if (isMounted) setIsLoading(false);
+      }
     }
+
+    loadScores();
+    return () => { isMounted = false; };
   }, []);
 
-  // Som dos botões
+  // Cada jogador possui somente um registro: seu recorde atual.
+  const personalScore = user
+    ? scores.find((item) => item.userId === user.id)?.score ?? 0
+    : null;
+  const bestScore = personalScore ?? 0;
+
+  // Som dos botões.
   const playSound = () => {
     if (!isMuted) {
       const audio = new Audio(swooshSound);
@@ -80,12 +75,11 @@ export default function Ranking() {
     }
   };
 
-  // Voltar para Home
+  // Voltar para Home.
   const handlePlayClick = () => {
     if (isFading) return;
 
     playSound();
-
     setIsFading(true);
 
     setTimeout(() => {
@@ -100,20 +94,14 @@ export default function Ranking() {
       <style>
         {`
           @keyframes scrollGround {
-            0% {
-              transform: translateX(0%);
-            }
-
-            100% {
-              transform: translateX(-50%);
-            }
+            0% { transform: translateX(0%); }
+            100% { transform: translateX(-50%); }
           }
 
           .animate-scroll {
             animation: scrollGround 2.7s linear infinite;
           }
 
-          /* SCROLLBAR */
           .ranking-scroll::-webkit-scrollbar {
             width: 5px;
           }
@@ -133,13 +121,11 @@ export default function Ranking() {
             scrollbar-color: #a77a42 transparent;
           }
 
-          /* ANIMAÇÃO DO PAINEL */
           @keyframes rankingAppear {
             from {
               opacity: 0;
               transform: scale(0.8) translateY(15px);
             }
-
             to {
               opacity: 1;
               transform: scale(1) translateY(0);
@@ -150,7 +136,6 @@ export default function Ranking() {
             animation: rankingAppear 0.3s steps(6) forwards;
           }
 
-          /* PAINEL */
           .ranking-panel {
             position: relative;
             width: 100%;
@@ -170,7 +155,6 @@ export default function Ranking() {
             box-sizing: border-box;
           }
 
-          /* CABEÇALHO */
           .ranking-header {
             position: absolute;
             top: -24px;
@@ -192,7 +176,6 @@ export default function Ranking() {
             z-index: 2;
           }
 
-          /* TÍTULO DA LISTA */
           .ranking-label {
             color: #482b20;
             font-family: monospace;
@@ -204,7 +187,6 @@ export default function Ranking() {
             flex-shrink: 0;
           }
 
-          /* SEPARADOR */
           .ranking-divider {
             display: flex;
             align-items: center;
@@ -220,7 +202,6 @@ export default function Ranking() {
             background: #dca95f;
           }
 
-          /* RECORD */
           .ranking-record {
             color: #80502c;
             font-family: monospace;
@@ -231,7 +212,6 @@ export default function Ranking() {
             flex-shrink: 0;
           }
 
-          /* BOTÃO VOLTAR */
           .ranking-back {
             background: #fffafa;
             border: 3px solid #51332e;
@@ -289,10 +269,8 @@ export default function Ranking() {
         {/* ÁREA CENTRAL */}
         <div className="flex-1 min-h-0 flex flex-col items-center relative z-10 w-full">
 
-
           {/* PAINEL DE RANKING */}
           <div className="absolute top-[25%] w-[85%] h-[48%] ranking-appear">
-
             <div className="ranking-panel">
 
               {/* CABEÇALHO */}
@@ -302,112 +280,84 @@ export default function Ranking() {
 
               {/* TÍTULO DA LISTA */}
               <div className="ranking-divider">
-
                 <h2 className="ranking-label mb-0">
                   MELHORES PONTUAÇÕES
                 </h2>
-
               </div>
 
               {/* LISTA DE PONTUAÇÕES */}
               <div className="flex-1 min-h-0 overflow-y-auto ranking-scroll">
-
-                {scores.length > 0 ? (
-
+                {isLoading ? (
+                  <div className="flex justify-center items-center h-full">
+                    <p className="text-[#70401f] font-bold text-center text-xs sm:text-sm">
+                      Carregando pontuações...
+                    </p>
+                  </div>
+                ) : loadError ? (
+                  <div className="flex justify-center items-center h-full px-2">
+                    <p role="alert" className="text-red-700 font-bold text-center text-xs sm:text-sm">
+                      {loadError}
+                    </p>
+                  </div>
+                ) : scores.length > 0 ? (
                   scores.map((item, index) => (
-
                     <div
-                      key={item.id || index}
+                      key={item.id}
                       className="flex justify-between items-center px-2 py-2 border-b border-[#b9a76a]/40"
                     >
-
                       {/* POSIÇÃO E NOME */}
                       <span className="text-[#70401f] font-bold text-xs sm:text-sm truncate">
-                        {index + 1}　{item.name || 'Você'}
+                        {index + 1}{'  '}{item.name}
                       </span>
 
                       {/* PONTUAÇÃO E NEW */}
                       <div className="flex items-center justify-end gap-1 shrink-0 ml-2">
-
                         <span className="text-[#70401f] font-bold text-xs sm:text-sm">
                           {item.score}
                         </span>
 
-                        {item.isNew && (
-                          <img
-                            src={newImg}
-                            alt="Nova pontuação"
-                            className="w-[30px] h-auto object-contain"
-                          />
-                        )}
-
                       </div>
-
                     </div>
-
                   ))
-
                 ) : (
-
                   <div className="flex justify-center items-center h-full">
                     <p className="text-[#70401f] font-bold text-center text-xs sm:text-sm">
                       Nenhuma pontuação ainda!
                     </p>
                   </div>
-
                 )}
-
               </div>
 
               {/* RECORDE PESSOAL */}
               <div className="ranking-record">
-                SEU RECORDE: {bestScore}
+                {user ? `SEU RECORDE: ${bestScore}` : 'ENTRE PARA ACOMPANHAR SEU RECORDE'}
               </div>
-
             </div>
-
           </div>
 
           {/* BOTÃO PLAY - VOLTAR PARA HOME */}
           <div className="absolute bottom-[7%] flex justify-center w-full px-4">
-
             <button
               onClick={handlePlayClick}
               disabled={isFading}
               className="w-[125px] sm:w-[135px] hover:scale-105 active:scale-95 transition-transform outline-none flex justify-center bg-transparent border-none cursor-pointer"
             >
-
               <img
                 src={playBtnImg}
                 alt="Voltar para o menu"
                 className="w-full h-auto"
               />
-
             </button>
-
           </div>
 
         </div>
 
         {/* CHÃO ANIMADO */}
         <div className="w-full shrink-0 z-10 overflow-hidden">
-
           <div className="flex w-[200%] animate-scroll">
-
-            <img
-              src={baseImg}
-              alt=""
-              className="block w-1/2 h-auto"
-            />
-
-            <img
-              src={baseImg}
-              alt=""
-              className="block w-1/2 h-auto"
-            />
-
+            <img src={baseImg} alt="" className="block w-1/2 h-auto" />
+            <img src={baseImg} alt="" className="block w-1/2 h-auto" />
           </div>
-
         </div>
 
         {/* TRANSIÇÃO ESCURA */}
@@ -416,7 +366,6 @@ export default function Ranking() {
             isFading ? 'opacity-100' : 'opacity-0'
           }`}
         />
-
       </div>
     </div>
   );

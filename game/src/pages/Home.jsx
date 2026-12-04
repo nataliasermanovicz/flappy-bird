@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { useAudio } from '../context/AudioContext';
+import { useAuth } from '../context/AuthContext';
 
 // Sprites do jogo
 import bgDay from '../assets/sprites/background-day.png';
@@ -27,6 +28,8 @@ import instrucoesImg from '../assets/sprites/instrucoes.png';
 // Som
 import swooshSound from '../assets/sounds/swoosh.ogg';
 
+const birdFrames = [birdUp, birdMid, birdDown];
+
 export default function Home() {
   const [showHelp, setShowHelp] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
@@ -34,29 +37,15 @@ export default function Home() {
   const [birdFrame, setBirdFrame] = useState(0);
   const [isFading, setIsFading] = useState(false);
 
-  // Configurações salvas
-  const [theme, setTheme] = useState(
-    () => localStorage.getItem('flappyTheme') || 'dia'
-  );
-
-  const [difficulty, setDifficulty] = useState(
-    () => localStorage.getItem('flappyDifficulty') || 'medio'
-  );
+  // Preferências e conta carregadas do Supabase.
+  const { user, profile, updatePreferences, signOut } = useAuth();
+  const theme = profile?.theme || 'dia';
+  const difficulty = profile?.difficulty || 'medio';
+  const [preferencesError, setPreferencesError] = useState('');
+  const [accountError, setAccountError] = useState('');
 
   const navigate = useNavigate();
   const { isMuted, toggleMute } = useAudio();
-
-  const birdFrames = [birdUp, birdMid, birdDown];
-
-  // Salvar tema
-  useEffect(() => {
-    localStorage.setItem('flappyTheme', theme);
-  }, [theme]);
-
-  // Salvar dificuldade
-  useEffect(() => {
-    localStorage.setItem('flappyDifficulty', difficulty);
-  }, [difficulty]);
 
   // Animação do passarinho
   useEffect(() => {
@@ -85,6 +74,37 @@ export default function Home() {
     if (!isMuted) {
       const audio = new Audio(swooshSound);
       audio.play().catch(() => {});
+    }
+  };
+
+  // Salvar uma preferência na conta do usuário.
+  const handlePreferenceUpdate = async (changes) => {
+    playSound();
+    setPreferencesError('');
+
+    if (!user) {
+      setPreferencesError('Entre na sua conta para salvar preferências.');
+      return;
+    }
+
+    const { error } = await updatePreferences(changes);
+
+    if (error) {
+      console.error('Erro ao salvar preferência:', error);
+      setPreferencesError('Não foi possível salvar. Verifique a conexão e tente novamente.');
+    }
+  };
+
+  // Encerrar a sessão da conta atual.
+  const handleSignOut = async () => {
+    playSound();
+    setAccountError('');
+
+    const { error } = await signOut();
+
+    if (error) {
+      console.error('Erro ao sair da conta:', error);
+      setAccountError('Não foi possível encerrar a sessão. Tente novamente.');
     }
   };
 
@@ -523,78 +543,57 @@ export default function Home() {
                 MENU
               </div>
 
+              {preferencesError && (
+                <p role="alert" className="text-center text-[11px] font-bold text-red-700 mb-3">
+                  {preferencesError}
+                </p>
+              )}
+
               {/* TEMA */}
-
               <div className="settings-divider">
-
-                <h2 className="settings-label mb-0">
-                  Tema:
-                </h2>
-
+                <h2 className="settings-label mb-0">Tema:</h2>
               </div>
-
               <div className="grid grid-cols-2 gap-3">
-
-                <button
-                  onClick={() => {
-                    playSound();
-                    setTheme('dia');
-                  }}
-                  className={`settings-button h-[65px] text-[16px] ${
-                    theme === 'dia' ? 'selected' : ''
-                  }`}
-                >
-                  Dia
-                </button>
-
-                <button
-                  onClick={() => {
-                    playSound();
-                    setTheme('noite');
-                  }}
-                  className={`settings-button h-[65px] text-[16px] ${
-                    theme === 'noite' ? 'selected' : ''
-                  }`}
-                >
-                  Noite
-                </button>
-
+                <button onClick={() => handlePreferenceUpdate({ theme: 'dia' })} className={`settings-button h-[65px] text-[16px] ${theme === 'dia' ? 'selected' : ''}`}>Dia</button>
+                <button onClick={() => handlePreferenceUpdate({ theme: 'noite' })} className={`settings-button h-[65px] text-[16px] ${theme === 'noite' ? 'selected' : ''}`}>Noite</button>
               </div>
 
               {/* DIFICULDADE */}
-
               <div className="settings-divider">
-
-                <h2 className="settings-label mb-0">
-                  Dificuldade:
-                </h2>
-
+                <h2 className="settings-label mb-0">Dificuldade:</h2>
               </div>
-
               <div className="grid grid-cols-3 gap-2">
-
                 {[
                   { id: 'facil', label: 'Fácil' },
                   { id: 'medio', label: 'Médio' },
                   { id: 'dificil', label: 'Difícil' }
                 ].map((option) => (
-
                   <button
                     key={option.id}
-                    onClick={() => {
-                      playSound();
-                      setDifficulty(option.id);
-                    }}
-                    className={`settings-button h-[62px] text-[13px] ${
-                      difficulty === option.id ? 'selected' : ''
-                    }`}
+                    onClick={() => handlePreferenceUpdate({ difficulty: option.id })}
+                    className={`settings-button h-[62px] text-[13px] ${difficulty === option.id ? 'selected' : ''}`}
                   >
                     {option.label}
                   </button>
-
                 ))}
-
               </div>
+
+              {/* CONTA E SAIR */}
+              {user ? (
+                <div className="mt-5 text-center">
+                  <p className="text-[10px] font-bold text-[#80502c] truncate">
+                    CONTA: {profile?.display_name || user.email}
+                  </p>
+                  {accountError && <p role="alert" className="mt-1 text-[10px] font-bold text-red-700">{accountError}</p>}
+                  <button type="button" onClick={() => navigate('/conta')} className="mt-2 text-xs font-black font-mono text-[#70401f] underline cursor-pointer">MINHA CONTA</button>
+                  <button type="button" onClick={handleSignOut} className="mt-2 ml-3 text-xs font-black font-mono text-[#70401f] underline cursor-pointer">SAIR DA CONTA</button>
+                </div>
+              ) : (
+                <div className="mt-5 text-center">
+                  <p className="text-xs font-bold text-[#80502c]">Você pode jogar sem conta. Entre ou cadastre-se para registrar seu recorde no ranking.</p>
+                  <button type="button" onClick={() => navigate('/login')} className="settings-button mt-4 h-12 w-full text-sm">ENTRAR / CRIAR CONTA</button>
+                </div>
+              )}
 
               {/* VOLTAR */}
 
